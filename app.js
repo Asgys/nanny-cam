@@ -2,7 +2,7 @@
 /* Nanny Cam – PWA chůvička přes WebRTC (PeerJS).
    Mobil u dítěte = "kamera" (vysílá), mobil u rodiče = "rodič" (přijímá). */
 
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.1.0';
 const PEER_PREFIX = 'nannycam-v1-';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // bez 0/O/1/I
 const LEVEL_INTERVAL_MS = 200;
@@ -64,11 +64,24 @@ function toast(msg, ms = 2600) {
 }
 function setPill(el, text, kind) {
   el.textContent = text;
-  el.className = 'pill' + (kind ? ' ' + kind : '');
+  el.dataset.kind = kind || '';
 }
 function show(id) {
   document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
+  document.querySelector('meta[name=theme-color]').content = id === 'parent' ? '#121820' : '#EEF2F6';
   window.scrollTo(0, 0);
+}
+// stav hluku slovem: Ticho / Zvuky / Hluk
+function soundState(v, thr) {
+  if (v >= thr) return ['loud', 'Hluk'];
+  if (v >= thr * 0.6) return ['mid', 'Zvuky'];
+  return ['quiet', 'Ticho'];
+}
+function paintSound(wordEl, fillEl, v, thr) {
+  const [st, word] = soundState(v, thr);
+  fillEl.style.width = v + '%';
+  if (wordEl.textContent !== word) wordEl.textContent = word;
+  wordEl.parentElement.dataset.state = st;
 }
 
 /* ---------- držení displeje ---------- */
@@ -252,7 +265,7 @@ const Cam = {
   },
 
   sendHello(p) {
-    try { p.conn.send({ t: 'hello', name: LS.get('camName', '') || 'Kamera', v: APP_VERSION }); } catch {}
+    try { p.conn.send({ t: 'hello', name: LS.get('camName', ''), v: APP_VERSION }); } catch {}
   },
 
   callParent(p) {
@@ -301,14 +314,18 @@ const Cam = {
     if (this.ticks % (LEVEL_INTERVAL_MS / 50)) return;
     const v = this.peak;
     this.peak = 0;
-    $('#camMeter').style.width = v + '%';
+    paintSound($('#camSoundWord'), $('#camMeter'), v, 55);
     const msg = { t: 'lvl', v };
     this.parents.forEach((p) => { if (p.conn.open) { try { p.conn.send(msg); } catch {} } });
   },
 
   updateViewers() {
     const n = this.parents.size;
-    $('#camViewers').textContent = '👀 ' + n;
+    $('#camViewers').textContent = n;
+    // párování je vidět, dokud se nikdo nepřipojí
+    if (n === 0) $('#pairBox').open = true;
+    else if (this.lastN === 0) $('#pairBox').open = false;
+    this.lastN = n;
     this.updateStatus();
   },
   updateStatus() {
@@ -414,7 +431,6 @@ const Par = {
     this.videoOn = LS.get('videoOn', true);
     const saved = LS.get('cams', []).find((c) => c.code === code);
     this.camName = saved?.name || '';
-    $('#parCamName').textContent = this.camName;
     show('parent');
     this.loadUi();
     // odemknutí přehrávání zvuku na iOS – musí proběhnout v rámci ťuknutí
@@ -505,14 +521,15 @@ const Par = {
     this.lastData = now();
     if (d.t === 'lvl') this.onLevel(+d.v || 0);
     else if (d.t === 'hello') {
-      this.camName = String(d.name || '').slice(0, 30);
-      $('#parCamName').textContent = this.camName;
-      saveCam(this.code, this.camName);
+      const name = String(d.name || '').slice(0, 30);
+      if (name) { this.camName = name; saveCam(this.code, name); }
+      $('#parCamName').textContent = this.camName || 'Kamera';
     }
   },
 
   onLevel(v) {
-    $('#parMeter').style.width = v + '%';
+    paintSound($('#parSoundWord'), $('#parMeter'), v, this.cfg.thr);
+    if ($('#alarmSheet').open) paintSound($('#sheetSoundWord'), $('#sheetMeter'), v, this.cfg.thr);
     if (this.state !== 'live') return;
     const t = now();
     this.samples.push({ t, v });
@@ -556,7 +573,7 @@ const Par = {
       reconnecting: ['Obnovuji spojení…', 'warn'],
       offline: ['Kamera není online', 'bad'],
       neterr: ['Chyba sítě, zkouším znovu…', 'bad'],
-      live: ['● Živě', 'ok']
+      live: ['Živě', 'ok']
     };
     const [text, kind] = map[s] || [s, ''];
     setPill($('#parStatus'), text, kind);
@@ -564,6 +581,8 @@ const Par = {
 
   alarm(msg, kind) {
     if (kind === 'noise') this.lastAlarm = now();
+    if (kind !== 'test') addHistory(msg, kind);
+    showHud();
     $('#alarmText').textContent = msg;
     $('#alarmTime').textContent = new Date().toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
     $('#alarmBanner').classList.remove('hidden');
@@ -585,17 +604,17 @@ const Par = {
   },
   applyVideoUi() {
     $('#audioOnly').classList.toggle('hidden', this.videoOn);
-    $('#btnVideoToggle').textContent = this.videoOn ? '🎧 Jen zvuk' : '📺 Obraz';
+    setCtl('#btnVideoToggle', this.videoOn ? '🎧' : '📺', this.videoOn ? 'Jen zvuk' : 'Obraz', !this.videoOn);
   },
   updateMuteBtn() {
-    $('#btnMute').textContent = $('#parVideo').muted ? '🔇 Ztlumeno' : '🔊 Zvuk';
+    const m = $('#parVideo').muted;
+    setCtl('#btnMute', m ? '🔇' : '🔊', m ? 'Ztlumeno' : 'Zvuk', m);
   },
 
   loadUi() {
     const c = this.cfg;
     $('#rngThr').value = c.thr;
-    $('#thrVal').textContent = c.thr;
-    $('#parThr').style.left = c.thr + '%';
+    paintThr(c.thr);
     $('#selDur').value = String(c.dur);
     $('#chkSound').checked = c.sound;
     $('#chkVibrate').checked = c.vibrate;
@@ -605,8 +624,11 @@ const Par = {
     $('#rngBright').value = b;
     applyBright(b);
     $('#alarmBanner').classList.add('hidden');
-    $('#parMeter').style.width = '0%';
+    paintSound($('#parSoundWord'), $('#parMeter'), 0, c.thr);
+    $('#brightBox').classList.add('hidden');
+    $('#parCamName').textContent = this.camName || 'Kamera';
     this.updateMuteBtn();
+    showHud();
   },
   saveCfg() { LS.set('alarm', this.cfg); },
 
@@ -618,6 +640,8 @@ const Par = {
     try { this.peer?.destroy(); } catch {}
     this.peer = this.conn = this.call = null;
     this.state = 'idle';
+    if ($('#alarmSheet').open) $('#alarmSheet').close();
+    clearTimeout(hudT);
     const v = $('#parVideo');
     v.srcObject = null;
     Wake.off();
@@ -665,23 +689,32 @@ function removeCam(code) {
 }
 function renderSaved() {
   const box = $('#savedList');
+  const list = LS.get('cams', []);
   box.innerHTML = '';
-  LS.get('cams', []).forEach((c) => {
-    const el = document.createElement('div');
-    el.className = 'saved-item';
-    const nm = document.createElement('div');
-    nm.className = 'nm';
+  $('#savedEmpty').classList.toggle('hidden', list.length > 0);
+  if (!list.length) $('#addCam').open = true;
+  list.forEach((c) => {
+    const card = document.createElement('div');
+    card.className = 'cam-card';
+    card.setAttribute('role', 'button');
+    card.tabIndex = 0;
+    card.innerHTML = '<span class="cam-play" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M8 5.5v13a1 1 0 0 0 1.5.86l10.2-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg></span>';
+    const nm = document.createElement('span');
+    nm.className = 'cam-name';
     const b = document.createElement('b'); b.textContent = c.name || 'Kamera';
-    const s = document.createElement('small'); s.textContent = c.code;
-    nm.append(b, s);
-    const go = document.createElement('button');
-    go.className = 'btn primary small'; go.textContent = '👀 Sledovat';
-    go.onclick = () => Par.start(c.code);
-    const del = document.createElement('button');
-    del.className = 'btn small ghost'; del.textContent = '✕'; del.setAttribute('aria-label', 'Odebrat');
-    del.onclick = () => { if (confirm('Odebrat kameru ' + (c.name || c.code) + '?')) removeCam(c.code); };
-    el.append(nm, go, del);
-    box.append(el);
+    const sm = document.createElement('small'); sm.textContent = c.code;
+    nm.append(b, sm);
+    const del = document.createElement('span');
+    del.className = 'cam-del'; del.textContent = '✕';
+    del.setAttribute('role', 'button'); del.setAttribute('aria-label', 'Odebrat kameru');
+    del.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (confirm('Odebrat kameru ' + (c.name || c.code) + '?')) removeCam(c.code);
+    });
+    card.append(nm, del);
+    card.addEventListener('click', () => Par.start(c.code));
+    card.addEventListener('keydown', (e) => { if (e.key === 'Enter') Par.start(c.code); });
+    box.append(card);
   });
 }
 function watchFromInput() {
@@ -767,6 +800,72 @@ $('#camName').addEventListener('change', (e) => {
 });
 $('#btnCamStop').onclick = () => { if (confirm('Ukončit vysílání?')) Cam.stop(); };
 
+/* ---------- rodič: HUD, jas, upozornění ---------- */
+let hudT = null;
+function showHud() {
+  const hud = $('#parUi');
+  hud.classList.remove('idle');
+  clearTimeout(hudT);
+  hudT = setTimeout(() => {
+    if (!$('#brightBox').classList.contains('hidden')) return; // při ladění jasu neschovávat
+    hud.classList.add('idle');
+  }, 5000);
+}
+function setCtl(sel, icon, text, pressed) {
+  const b = $(sel);
+  b.querySelector('.ctl-i').textContent = icon;
+  b.querySelector('.ctl-t').textContent = text;
+  b.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+}
+function paintThr(thr) {
+  $('#thrVal').textContent = thr;
+  $('#parThr').style.left = thr + '%';
+  $('#sheetThr').style.left = thr + '%';
+}
+function addHistory(msg, kind) {
+  const h = LS.get('history', []);
+  h.unshift({ t: Date.now(), m: msg.replace(/^[^A-Za-zÁ-ž]+/u, ''), k: kind });
+  LS.set('history', h.slice(0, 30));
+}
+function renderHistory() {
+  const h = LS.get('history', []);
+  const ol = $('#alarmHistory');
+  ol.innerHTML = '';
+  h.forEach((x) => {
+    const li = document.createElement('li');
+    if (x.k === 'loss') li.className = 'loss';
+    const d = new Date(x.t);
+    const tm = document.createElement('time');
+    tm.textContent = d.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+    const sp = document.createElement('span');
+    const today = new Date().toDateString() === d.toDateString();
+    sp.textContent = x.m + (today ? '' : ' · ' + d.toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' }));
+    li.append(tm, sp);
+    ol.append(li);
+  });
+  $('#historyEmpty').classList.toggle('hidden', h.length > 0);
+  $('#btnClearHistory').classList.toggle('hidden', h.length === 0);
+}
+// ťuknutí kamkoli do obrazu ukáže/schová ovládání (pointerdown kvůli iOS)
+$('#parent').addEventListener('pointerdown', (e) => {
+  if (e.target.closest('button, input, .alarm')) { showHud(); return; }
+  const hud = $('#parUi');
+  if (hud.classList.contains('idle')) showHud();
+  else { clearTimeout(hudT); $('#brightBox').classList.add('hidden'); hud.classList.add('idle'); }
+});
+$('#btnBright').onclick = () => {
+  const box = $('#brightBox');
+  box.classList.toggle('hidden');
+  $('#btnBright').setAttribute('aria-pressed', box.classList.contains('hidden') ? 'false' : 'true');
+  showHud();
+};
+$('#btnAlarmSettings').onclick = () => {
+  renderHistory();
+  paintSound($('#sheetSoundWord'), $('#sheetMeter'), parseFloat($('#parMeter').style.width) || 0, Par.cfg.thr);
+  $('#alarmSheet').showModal();
+};
+$('#btnClearHistory').onclick = () => { LS.set('history', []); renderHistory(); };
+
 $('#btnMute').onclick = () => {
   const v = $('#parVideo');
   v.muted = !v.muted;
@@ -785,18 +884,19 @@ $('#btnTapSound').onclick = () => {
 };
 $('#btnVideoToggle').onclick = () => Par.toggleVideo();
 $('#btnFull').onclick = () => {
-  const wrap = $('#parVideoWrap');
-  const v = $('#parVideo');
+  const root = document.documentElement;
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  else if (wrap.requestFullscreen) wrap.requestFullscreen().catch(() => {});
-  else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen();
+  else if (root.requestFullscreen) root.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  else $('#parVideo').webkitEnterFullscreen?.();
 };
 $('#btnParStop').onclick = () => Par.stop();
 $('#rngBright').oninput = (e) => { const b = +e.target.value; applyBright(b); LS.set('bright', b); };
 $('#rngThr').oninput = (e) => {
   Par.cfg.thr = +e.target.value;
-  $('#thrVal').textContent = Par.cfg.thr;
-  $('#parThr').style.left = Par.cfg.thr + '%';
+  paintThr(Par.cfg.thr);
+  const v = parseFloat($('#parMeter').style.width) || 0;
+  paintSound($('#sheetSoundWord'), $('#sheetMeter'), v, Par.cfg.thr);
+  paintSound($('#parSoundWord'), $('#parMeter'), v, Par.cfg.thr);
   Par.saveCfg();
 };
 $('#selDur').onchange = (e) => { Par.cfg.dur = +e.target.value; Par.saveCfg(); };
@@ -805,7 +905,7 @@ $('#chkVibrate').onchange = (e) => { Par.cfg.vibrate = e.target.checked; Par.sav
 $('#chkLoss').onchange = (e) => { Par.cfg.loss = e.target.checked; Par.saveCfg(); };
 $('#chkWake').onchange = (e) => { Par.cfg.wake = e.target.checked; Par.saveCfg(); e.target.checked ? Wake.on() : Wake.off(); };
 $('#btnAlarmOk').onclick = () => { $('#alarmBanner').classList.add('hidden'); document.body.classList.remove('flash'); };
-$('#btnTestAlarm').onclick = () => { getAudioCtx(); Par.alarm('🔔 Zkušební upozornění', 'test'); };
+$('#btnTestAlarm').onclick = () => { getAudioCtx(); $('#alarmSheet').close(); Par.alarm('🔔 Zkušební upozornění', 'test'); };
 $('#btnNotif').onclick = async () => {
   if (!('Notification' in window)) { toast('Tento prohlížeč notifikace nepodporuje (na iPhonu jen v appce přidané na plochu)', 5000); return; }
   const r = await Notification.requestPermission();

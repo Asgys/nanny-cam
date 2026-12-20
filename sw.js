@@ -1,8 +1,8 @@
 // Service worker: appka jde nainstalovat a načte se i při slabém signálu.
 // Strategie network-first, aby se nové verze z GitHubu projevily hned.
-const CACHE = 'nannycam-v1.0.1';
+const CACHE = 'nannycam-v1.1.0';
 const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'config.js', 'vendor/peerjs.min.js', 'vendor/qrcode.js',
-  'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+  'manifest.webmanifest', 'fonts/nunito-latin-wght-normal.woff2', 'fonts/nunito-latin-ext-wght-normal.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

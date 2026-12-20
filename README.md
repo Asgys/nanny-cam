@@ -22,12 +22,16 @@ Chůvička ze dvou (nebo více) mobilů. Jeden mobil u dítěte vysílá obraz a
 - Notifikace na iPhonu fungují jen v appce přidané na plochu (iOS 16.4+).
 - Spotřeba dat: nízká kvalita ≈ 0,15 GB/h, střední ≈ 0,4 GB/h, vysoká ≈ 0,9 GB/h, *Jen zvuk* minimum.
 
-## Bezpečnost
-- Obraz jde přímo mezi mobily (WebRTC) a je šifrovaný. Ani přes TURN relay ho server nevidí.
+## Soukromí
+- Obraz jde přímo mezi mobily (WebRTC) a je vždy šifrovaný. Nikde se neukládá.
+- Server PeerJS jen pomůže mobilům se najít (kód kamery a IP adresy), obraz přes něj nejde.
+- Když se mobily nedokážou spojit napřímo, jde šifrovaný přenos přes TURN relay. Ten obsah nevidí.
+- **Jen přímé spojení** (Nastavení kamery): relay se nepoužije nikdy. Rodičovský mobil se přizpůsobí sám. Mimo domácí Wi-Fi se ale někdy nespojí.
+- **Bez internetu (jen doma)**: mobily si navzájem naskenují QR kódy a spojí se jen přes domácí Wi-Fi, bez jakéhokoli serveru. Po výpadku Wi-Fi je potřeba spárovat znovu.
 - Kdo zná kód kamery, může se připojit. Kód je náhodný (60 bitů). Když ho chceš zneplatnit, dej na kameře *♻️ Nový kód*.
 
 ## Technika
-- Čisté HTML/CSS/JS, žádný build. Knihovny jsou ve složce `vendor/` ([PeerJS](https://peerjs.com) 1.5.5, qrcode-generator).
+- Čisté HTML/CSS/JS, žádný build. Knihovny jsou ve složce `vendor/` ([PeerJS](https://peerjs.com) 1.5.5, qrcode-generator, jsQR), písmo Nunito (OFL) ve `fonts/`.
 - Signalizace: bezplatný cloud `0.peerjs.com`. TURN: výchozí bezplatný od PeerJS. Pro spolehlivější spojení zvenku zadej vlastní TURN v ⚙️ Nastavení (na obou mobilech) nebo v `config.js`.
 - Hosting: GitHub Pages (HTTPS je pro kameru povinné).
 

@@ -2,7 +2,7 @@
 /* Nanny Cam – PWA chůvička přes WebRTC (PeerJS).
    Mobil u dítěte = "kamera" (vysílá), mobil u rodiče = "rodič" (přijímá). */
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const PEER_PREFIX = 'nannycam-v1-';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // bez 0/O/1/I
 const LEVEL_INTERVAL_MS = 200;
@@ -31,7 +31,9 @@ function normalizeCode(input) {
 const peerIdFor = (code) => PEER_PREFIX + code.replace(/-/g, '').toLowerCase();
 const watchUrl = (code) => location.origin + location.pathname + '#watch=' + code;
 
-function iceConfig() {
+const STUN_ONLY = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+function iceConfig(direct) {
+  if (direct) return STUN_ONLY; // jen přímé spojení – bez TURN relay
   const c = LS.get('turn', null);
   const peerjsTurn = { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' };
   if (c && c.urls) {
@@ -45,10 +47,10 @@ function iceConfig() {
   if (cfg.iceServers) return { iceServers: cfg.iceServers };
   return undefined; // výchozí PeerJS
 }
-function peerOptions() {
+function peerOptions(direct) {
   const cfg = window.NANNYCAM_CONFIG || {};
   const o = { debug: 1 };
-  const ice = iceConfig();
+  const ice = iceConfig(direct);
   if (ice) o.config = ice;
   if (cfg.peerServer) Object.assign(o, cfg.peerServer);
   return o;
@@ -135,6 +137,188 @@ function makeLevelMeter(stream) {
   };
 }
 
+/* ---------- párování bez serveru: SDP → deflate → base45 → QR ---------- */
+const B45 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:';
+function b45enc(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 2) {
+    if (i + 1 < bytes.length) {
+      let x = bytes[i] * 256 + bytes[i + 1];
+      const a = x % 45; x = (x - a) / 45;
+      const b = x % 45; const c = (x - b) / 45;
+      out += B45[a] + B45[b] + B45[c];
+    } else {
+      const x = bytes[i];
+      const a = x % 45;
+      out += B45[a] + B45[(x - a) / 45];
+    }
+  }
+  return out;
+}
+function b45dec(str) {
+  const out = [];
+  for (let i = 0; i < str.length; i += 3) {
+    const v = [...str.slice(i, i + 3)].map((ch) => { const k = B45.indexOf(ch); if (k < 0) throw new Error('b45'); return k; });
+    if (v.length === 3) { const x = v[0] + v[1] * 45 + v[2] * 2025; if (x > 65535) throw new Error('b45'); out.push(x >> 8, x & 255); }
+    else if (v.length === 2) { const x = v[0] + v[1] * 45; if (x > 255) throw new Error('b45'); out.push(x); }
+    else throw new Error('b45');
+  }
+  return new Uint8Array(out);
+}
+async function zipBytes(bytes, compress) {
+  const cs = compress ? new CompressionStream('deflate-raw') : new DecompressionStream('deflate-raw');
+  const w = cs.writable.getWriter();
+  w.write(bytes); w.close();
+  return new Uint8Array(await new Response(cs.readable).arrayBuffer());
+}
+// vyhodí z SDP řádky, které spojení nepotřebuje (menší QR)
+const KEEP_EXT = /sdes:mid|transport-wide-cc|abs-send-time/;
+function slimSdp(sdp) {
+  return sdp.split(/\r?\n/).filter((l) => l &&
+    !/^a=(extmap-allow-mixed|rtcp-rsize|rtcp-xr|msid-semantic)/.test(l) &&
+    !/^a=ssrc:\d+ msid:/.test(l) &&
+    !(l.startsWith('a=extmap:') && !KEEP_EXT.test(l)) &&
+    !/ tcptype /.test(l)
+  ).join('\r\n') + '\r\n';
+}
+async function packDesc(desc) {
+  const txt = (desc.type === 'offer' ? 'o' : 'a') + slimSdp(desc.sdp);
+  return 'NC1' + b45enc(await zipBytes(new TextEncoder().encode(txt), true));
+}
+async function unpackDesc(str) {
+  if (!str || !str.startsWith('NC1')) throw new Error('not-nannycam');
+  const txt = new TextDecoder().decode(await zipBytes(b45dec(str.slice(3)), false));
+  return { type: txt[0] === 'o' ? 'offer' : 'answer', sdp: txt.slice(1) };
+}
+function gathered(pc, ms = 4000) {
+  return new Promise((res) => {
+    if (pc.iceGatheringState === 'complete') return res();
+    const h = () => { if (pc.iceGatheringState === 'complete') { pc.removeEventListener('icegatheringstatechange', h); res(); } };
+    pc.addEventListener('icegatheringstatechange', h);
+    setTimeout(res, ms);
+  });
+}
+function preferCodecs(tr, kind) {
+  try {
+    const caps = RTCRtpSender.getCapabilities(kind)?.codecs || [];
+    const want = caps.filter((c) => (kind === 'video' ? /VP8/i : /opus/i).test(c.mimeType));
+    if (want.length && tr.setCodecPreferences) tr.setCodecPreferences(want);
+  } catch {}
+}
+function wrapDc(dc) {
+  return {
+    get open() { return dc.readyState === 'open'; },
+    send(o) { dc.send(JSON.stringify(o)); },
+    close() { try { dc.close(); } catch {} }
+  };
+}
+function renderQr(el, text, ec, alnum) {
+  const qr = qrcode(0, ec || 'M');
+  qr.addData(text, alnum ? 'Alphanumeric' : 'Byte');
+  qr.make();
+  el.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 3, scalable: true });
+}
+// čtečka QR: BarcodeDetector (Android), jinak jsQR
+let jsqrLoad = null;
+function loadJsQR() {
+  return jsqrLoad || (jsqrLoad = new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = 'vendor/jsQR.js'; sc.onload = res; sc.onerror = rej;
+    document.head.append(sc);
+  }));
+}
+function scanLoop(video, onText) {
+  let stop = false;
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  window.__ncScan = onText; // pro testy
+  (async () => {
+    let det = null;
+    if ('BarcodeDetector' in window) {
+      try { if ((await BarcodeDetector.getSupportedFormats()).includes('qr_code')) det = new BarcodeDetector({ formats: ['qr_code'] }); } catch {}
+    }
+    if (!det) await loadJsQR().catch(() => {});
+    while (!stop) {
+      try {
+        if (video.readyState >= 2 && video.videoWidth) {
+          let txt = null;
+          if (det) txt = (await det.detect(video))[0]?.rawValue;
+          else if (window.jsQR) {
+            const w = Math.min(video.videoWidth, 1000);
+            const h = Math.round(video.videoHeight * w / video.videoWidth);
+            canvas.width = w; canvas.height = h;
+            ctx.drawImage(video, 0, 0, w, h);
+            txt = window.jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' })?.data;
+          }
+          if (txt && !stop && (await onText(txt)) === true) { stop = true; break; }
+        }
+      } catch (e) { /* další snímek */ }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  })();
+  return () => { stop = true; if (window.__ncScan === onText) window.__ncScan = null; };
+}
+
+/* rodič: naskenuje nabídku z kamery, ukáže odpověď */
+async function parLocalPair() {
+  const dlg = $('#lpPar');
+  $('#lpParStep1').classList.remove('hidden');
+  $('#lpParStep2').classList.add('hidden');
+  $('#lpParStatus').textContent = 'Zapínám fotoaparát…';
+  dlg.showModal();
+  // odemknout přehrávání zvuku v rámci ťuknutí
+  const pv = $('#parVideo'); pv.muted = LS.get('muted', false); pv.play().catch(() => {});
+  getAudioCtx();
+  let cam = null, pc = null, dc = null, stream = null, started = false, stopScan = () => {};
+  const v = $('#lpParVideo');
+  const stopCam = () => { cam?.getTracks().forEach((t) => t.stop()); cam = null; v.srcObject = null; };
+  dlg.onclose = () => { stopScan(); stopCam(); if (!started) { try { pc?.close(); } catch {} } };
+  try {
+    cam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
+  } catch {
+    $('#lpParStatus').textContent = 'Bez přístupu k fotoaparátu nejde kód naskenovat.';
+    return;
+  }
+  if (!dlg.open) { stopCam(); return; }
+  v.srcObject = cam; v.play().catch(() => {});
+  $('#lpParStatus').textContent = 'Namiř fotoaparát na QR kód na mobilu u dítěte.';
+  stopScan = scanLoop(v, async (txt) => {
+    let desc;
+    try { desc = await unpackDesc(txt); } catch { return false; }
+    if (desc.type !== 'offer') return false;
+    stopCam();
+    $('#lpParStep1').classList.add('hidden');
+    $('#lpParStep2').classList.remove('hidden');
+    $('#lpParQr').innerHTML = '';
+    $('#lpParStatus2').textContent = 'Připravuji kód…';
+    pc = new RTCPeerConnection({ iceServers: [] });
+    pc.ontrack = (e) => { stream = e.streams[0] || stream || new MediaStream(); if (!e.streams[0]) stream.addTrack(e.track); if (started) Par.attach(stream); };
+    pc.ondatachannel = (e) => { dc = e.channel; if (started) Par.useDc(dc); };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'connected' && !started) {
+        started = true;
+        if (dlg.open) dlg.close();
+        Par.startLocal(pc, dc, stream);
+      } else if (!started && pc.connectionState === 'failed') {
+        $('#lpParStatus2').textContent = 'Spojení se nepodařilo. Jsou oba mobily na stejné Wi-Fi?';
+      }
+    };
+    try {
+      await pc.setRemoteDescription(desc);
+      await pc.setLocalDescription(await pc.createAnswer());
+      await gathered(pc);
+      const code = await packDesc(pc.localDescription);
+      renderQr($('#lpParQr'), code, 'L', true);
+      window.NannyCam && (window.NannyCam.lastAnswer = code);
+      $('#lpParStatus2').textContent = 'Čekám na spojení…';
+    } catch (e) {
+      console.warn(e);
+      $('#lpParStatus2').textContent = 'Kód z kamery se nepodařilo zpracovat. Začni znovu.';
+    }
+    return true;
+  });
+}
+
 /* =====================================================================
    KAMERA (mobil u dítěte)
    ===================================================================== */
@@ -143,6 +327,7 @@ const Cam = {
   meter: null, lvlTimer: null, retryT: null, nightT: null,
   facing: LS.get('facing', 'environment'),
   quality: LS.get('quality', 'mid'),
+  direct: LS.get('camDirect', false),
 
   constraints() {
     const q = { low: [640, 360, 15], mid: [1280, 720, 24], high: [1920, 1080, 30] }[this.quality] || [1280, 720, 24];
@@ -159,6 +344,7 @@ const Cam = {
     show('camera');
     $('#camName').value = LS.get('camName', '');
     $('#selQuality').value = this.quality;
+    $('#chkDirect').checked = this.direct;
     this.renderPairing();
     this.updateViewers();
     setPill($('#camStatus'), 'Spouštím kameru…', 'warn');
@@ -197,7 +383,7 @@ const Cam = {
   connectPeer() {
     clearTimeout(this.retryT);
     try { this.peer?.destroy(); } catch {}
-    const peer = new Peer(peerIdFor(this.code), peerOptions());
+    const peer = new Peer(peerIdFor(this.code), peerOptions(this.direct));
     this.peer = peer;
     setPill($('#camStatus'), 'Připojuji…', 'warn');
     peer.on('open', () => {
@@ -246,15 +432,13 @@ const Cam = {
       if (prev && prev !== p) { try { prev.call?.close(); } catch {} }
       this.parents.set(p.id, p);
       this.sendHello(p);
-      this.callParent(p);
+      // vysílat začne, až rodič pošle své nastavení (kvůli režimu „jen přímé spojení“)
+      p.cfgT = setTimeout(() => { if (!p.cfgOk && !this.direct) this.callParent(p); }, 2500);
       this.updateViewers();
     });
-    conn.on('data', (d) => {
-      if (!d || typeof d !== 'object') return;
-      if (d.t === 'video') { p.videoOn = !!d.on; this.applyTracks(p); }
-      if (d.t === 'recall') this.callParent(p);
-    });
+    conn.on('data', (d) => this.handleMsg(p, d));
     const drop = () => {
+      clearTimeout(p.cfgT);
       if (this.parents.get(p.id) !== p) return;
       try { p.call?.close(); } catch {}
       this.parents.delete(p.id);
@@ -264,8 +448,91 @@ const Cam = {
     conn.on('error', drop);
   },
 
+  handleMsg(p, d) {
+    if (!d || typeof d !== 'object') return;
+    if (d.t === 'video') { p.videoOn = !!d.on; this.applyTracks(p); }
+    if (d.t === 'recall' && !p.local) this.callParent(p);
+    if (d.t === 'cfg' && !p.local) {
+      p.cfgOk = true;
+      clearTimeout(p.cfgT);
+      if (this.direct && !d.direct) return; // rodič se po hello sám přepojí bez relay
+      if (!p.call) this.callParent(p);
+    }
+  },
+
   sendHello(p) {
-    try { p.conn.send({ t: 'hello', name: LS.get('camName', ''), v: APP_VERSION }); } catch {}
+    try { p.conn.send({ t: 'hello', name: LS.get('camName', ''), direct: this.direct, v: APP_VERSION }); } catch {}
+  },
+
+  setDirect(on) {
+    this.direct = !!on;
+    LS.set('camDirect', this.direct);
+    // nové připojení: rodiče se odpojí a připojí znovu s novým nastavením
+    this.parents.forEach((p) => { if (!p.local) this.sendHello(p); });
+    setTimeout(() => { if (!this.stopped) this.connectPeer(); }, 300);
+    toast(this.direct ? 'Obraz půjde jen napřímo, bez cizích serverů' : 'Povoleno spojení přes relay server');
+  },
+
+  /* párování bez serveru: nabídka v QR → odpověď naskenovaná kamerou tohoto mobilu */
+  async localPair() {
+    if (!this.stream) return;
+    const dlg = $('#lpCam');
+    $('#lpCamQr').innerHTML = '';
+    $('#lpCamStatus').textContent = 'Připravuji kód…';
+    dlg.showModal();
+    const v = $('#lpCamVideo');
+    v.srcObject = this.stream;
+    v.play().catch(() => {});
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    const id = 'local-' + Math.random().toString(36).slice(2, 8);
+    const dc = pc.createDataChannel('nc', { ordered: true });
+    const p = { id, conn: wrapDc(dc), call: { peerConnection: pc, close: () => pc.close() }, videoOn: true, local: true };
+    this.stream.getTracks().forEach((t) => preferCodecs(pc.addTransceiver(t, { direction: 'sendonly', streams: [this.stream] }), t.kind));
+    let connected = false, stopScan = () => {};
+    const drop = () => {
+      if (this.parents.get(id) === p) { this.parents.delete(id); this.updateViewers(); }
+      try { pc.close(); } catch {}
+    };
+    dc.onopen = () => {
+      this.parents.set(id, p);
+      this.sendHello(p);
+      this.applyTracks(p);
+      setTimeout(() => this.applyTracks(p), 1500);
+      this.updateViewers();
+    };
+    dc.onmessage = (e) => { try { this.handleMsg(p, JSON.parse(e.data)); } catch {} };
+    dc.onclose = drop;
+    pc.onconnectionstatechange = () => {
+      const st = pc.connectionState;
+      if (st === 'connected' && !connected) {
+        connected = true;
+        stopScan();
+        if (dlg.open) dlg.close();
+        toast('Rodič připojen bez internetu');
+      } else if (st === 'failed' || st === 'closed') drop();
+    };
+    dlg.onclose = () => { stopScan(); v.srcObject = null; if (!connected) drop(); };
+    try {
+      await pc.setLocalDescription(await pc.createOffer());
+      await gathered(pc);
+      const code = await packDesc(pc.localDescription);
+      if (!dlg.open) return;
+      renderQr($('#lpCamQr'), code, 'L', true);
+      window.NannyCam && (window.NannyCam.lastOffer = code);
+      $('#lpCamStatus').textContent = 'Čekám na kód z mobilu rodiče…';
+    } catch (e) {
+      console.warn(e);
+      $('#lpCamStatus').textContent = 'Kód se nepodařilo vytvořit.';
+      return;
+    }
+    stopScan = scanLoop(v, async (txt) => {
+      let desc;
+      try { desc = await unpackDesc(txt); } catch { return false; }
+      if (desc.type !== 'answer') return false;
+      $('#lpCamStatus').textContent = 'Spojuji…';
+      try { await pc.setRemoteDescription(desc); } catch (e) { console.warn(e); $('#lpCamStatus').textContent = 'Kód nesedí – začni párování znovu.'; }
+      return true;
+    });
   },
 
   callParent(p) {
@@ -332,7 +599,7 @@ const Cam = {
     if (this.stopped) return;
     const n = this.parents.size;
     let text, kind;
-    if (!this.peer || this.peer.disconnected || this.peer.destroyed) { text = 'Připojuji…'; kind = 'warn'; }
+    if (n === 0 && (!this.peer || this.peer.disconnected || this.peer.destroyed)) { text = 'Připojuji…'; kind = 'warn'; }
     else if (n === 0) { text = 'Čekám na rodiče'; kind = 'warn'; }
     else { text = n === 1 ? 'Vysílám 1 rodiči' : `Vysílám ${n} rodičům`; kind = 'ok'; }
     setPill($('#camStatus'), text, kind);
@@ -363,8 +630,7 @@ const Cam = {
     if (!confirm('Vygenerovat nový kód? Rodiče se budou muset znovu připojit novým kódem (starý přestane fungovat).')) return;
     this.code = newCode();
     LS.set('camCode', this.code);
-    this.parents.forEach((p) => { try { p.conn.close(); } catch {} });
-    this.parents.clear();
+    this.parents.forEach((p, id) => { if (!p.local) { try { p.conn.close(); } catch {} this.parents.delete(id); } });
     this.renderPairing();
     this.connectPeer();
     this.updateViewers();
@@ -394,7 +660,9 @@ const Cam = {
     clearInterval(this.lvlTimer); clearTimeout(this.retryT);
     try { this.peer?.destroy(); } catch {}
     this.peer = null;
+    this.parents.forEach((p) => { try { p.call?.close(); } catch {} });
     this.parents.clear();
+    if ($('#lpCam').open) $('#lpCam').close();
     this.meter?.close(); this.meter = null;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
@@ -425,12 +693,47 @@ const Par = {
   cfg: Object.assign({ thr: 55, dur: 1, sound: true, vibrate: true, loss: true, wake: true }, LS.get('alarm', {})),
 
   start(code) {
-    this.stopped = false;
+    this.local = false;
     this.code = code;
-    this.everLive = false; this.lostSince = now(); this.samples = []; this.lastAlarm = 0; this.lastLossAlarm = 0;
-    this.videoOn = LS.get('videoOn', true);
     const saved = LS.get('cams', []).find((c) => c.code === code);
     this.camName = saved?.name || '';
+    this.direct = !!saved?.direct;
+    this.directHinted = false;
+    this.begin();
+    this.connect();
+  },
+
+  // připojení bez serveru (pc a datový kanál vznikly při párování přes QR)
+  startLocal(pc, dc, stream) {
+    this.local = true;
+    this.code = null;
+    this.pc = pc;
+    this.camName = '';
+    this.begin();
+    this.setState('live');
+    this.useDc(dc);
+    if (stream) this.attach(stream);
+    pc.onconnectionstatechange = () => {
+      if (this.pc !== pc || this.stopped) return;
+      const st = pc.connectionState;
+      if (st === 'connected') this.setState('live');
+      else if (st === 'disconnected') this.setState('reconnecting');
+      else if (st === 'failed' || st === 'closed') this.setState('lostLocal');
+    };
+  },
+  useDc(dc) {
+    if (!dc) return;
+    this.conn = wrapDc(dc);
+    const hello = () => { this.lastData = now(); try { this.conn.send({ t: 'video', on: this.videoOn }); } catch {} };
+    if (dc.readyState === 'open') hello(); else dc.onopen = hello;
+    dc.onmessage = (e) => { try { this.onData(JSON.parse(e.data)); } catch {} };
+  },
+
+  begin() {
+    this.stopped = false;
+    this.everLive = false; this.lostSince = now(); this.samples = []; this.lastAlarm = 0; this.lastLossAlarm = 0;
+    this.startedAt = now();
+    this.videoOn = LS.get('videoOn', true);
     show('parent');
     this.loadUi();
     // odemknutí přehrávání zvuku na iOS – musí proběhnout v rámci ťuknutí
@@ -440,7 +743,6 @@ const Par = {
     getAudioCtx();
     if (this.cfg.wake) Wake.on();
     this.applyVideoUi();
-    this.connect();
     clearInterval(this.tick);
     this.tick = setInterval(() => this.watchdog(), 1000);
   },
@@ -453,7 +755,7 @@ const Par = {
     try { this.peer?.destroy(); } catch {}
     this.call = null; this.conn = null;
     if (this.state !== 'offline') this.setState('connecting');
-    const peer = new Peer(peerOptions());
+    const peer = new Peer(peerOptions(this.direct));
     this.peer = peer;
     peer.on('open', () => { if (peer === this.peer) this.openConn(); });
     peer.on('call', (call) => { if (peer === this.peer) this.onCall(call); else call.close(); });
@@ -477,7 +779,7 @@ const Par = {
     conn.on('open', () => {
       clearTimeout(to);
       this.lastData = now();
-      try { conn.send({ t: 'video', on: this.videoOn }); } catch {}
+      try { conn.send({ t: 'cfg', direct: !!this.direct }); conn.send({ t: 'video', on: this.videoOn }); } catch {}
     });
     conn.on('data', (d) => { if (conn === this.conn) this.onData(d); });
     conn.on('close', () => { if (conn === this.conn) this.retry(1500); });
@@ -522,8 +824,14 @@ const Par = {
     if (d.t === 'lvl') this.onLevel(+d.v || 0);
     else if (d.t === 'hello') {
       const name = String(d.name || '').slice(0, 30);
-      if (name) { this.camName = name; saveCam(this.code, name); }
+      if (name) { this.camName = name; if (this.code) saveCam(this.code, name); }
       $('#parCamName').textContent = this.camName || 'Kamera';
+      // kamera chce jen přímé spojení → přepojit bez relay (a zapamatovat)
+      if (!this.local && typeof d.direct === 'boolean' && d.direct !== !!this.direct) {
+        this.direct = d.direct;
+        saveCam(this.code, '', { direct: d.direct });
+        this.retry(200);
+      }
     }
   },
 
@@ -549,6 +857,10 @@ const Par = {
       this.setState('reconnecting');
       this.retry(0);
     }
+    if (!this.local && this.direct && !this.everLive && !this.directHinted && t - this.startedAt > 25000) {
+      this.directHinted = true;
+      toast('Kamera povoluje jen přímé spojení. Mimo domácí Wi-Fi se to nemusí podařit.', 7000);
+    }
     if (this.cfg.loss && this.everLive && this.state !== 'live' && this.lostSince &&
         t - this.lostSince > 20000 && t - this.lastLossAlarm > 60000) {
       this.lastLossAlarm = t;
@@ -557,7 +869,7 @@ const Par = {
   },
 
   retry(ms) {
-    if (this.stopped) return;
+    if (this.stopped || this.local) return;
     if (this.retryT) return; // už naplánováno
     if (this.state === 'live') this.setState('reconnecting');
     this.retryT = setTimeout(() => { this.retryT = null; this.connect(); }, ms);
@@ -573,7 +885,8 @@ const Par = {
       reconnecting: ['Obnovuji spojení…', 'warn'],
       offline: ['Kamera není online', 'bad'],
       neterr: ['Chyba sítě, zkouším znovu…', 'bad'],
-      live: ['Živě', 'ok']
+      live: ['Živě', 'ok'],
+      lostLocal: ['Spojení ztraceno – spáruj znovu', 'bad']
     };
     const [text, kind] = map[s] || [s, ''];
     setPill($('#parStatus'), text, kind);
@@ -638,7 +951,9 @@ const Par = {
     try { this.call?.close(); } catch {}
     try { this.conn?.close(); } catch {}
     try { this.peer?.destroy(); } catch {}
-    this.peer = this.conn = this.call = null;
+    try { this.pc?.close(); } catch {}
+    this.peer = this.conn = this.call = this.pc = null;
+    this.local = false;
     this.state = 'idle';
     if ($('#alarmSheet').open) $('#alarmSheet').close();
     clearTimeout(hudT);
@@ -676,11 +991,12 @@ function beep(freq) {
 /* =====================================================================
    DOMŮ – uložené kamery, pozvánky
    ===================================================================== */
-function saveCam(code, name) {
+function saveCam(code, name, extra) {
+  if (!code) return;
   const list = LS.get('cams', []);
   const i = list.findIndex((c) => c.code === code);
-  if (i >= 0) { if (name) list[i].name = name; }
-  else list.unshift({ code, name: name || '' });
+  if (i >= 0) { if (name) list[i].name = name; Object.assign(list[i], extra || {}); }
+  else list.unshift(Object.assign({ code, name: name || '' }, extra || {}));
   LS.set('cams', list);
 }
 function removeCam(code) {
@@ -782,6 +1098,9 @@ $('#btnInstall').onclick = async () => {
 
 /* ---------- vazby UI ---------- */
 $('#btnRoleCam').onclick = () => Cam.start();
+$('#btnLocalWatch').onclick = () => parLocalPair();
+$('#btnLocalPair').onclick = () => Cam.localPair();
+$('#chkDirect').onchange = (e) => Cam.setDirect(e.target.checked);
 $('#btnWatch').onclick = watchFromInput;
 $('#codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') watchFromInput(); });
 $('#btnSettings').onclick = openSettings;

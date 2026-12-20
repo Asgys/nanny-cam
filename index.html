@@ -43,6 +43,14 @@
     </div>
   </details>
 
+  <details class="fold">
+    <summary>Připojit bez internetu (jen doma)</summary>
+    <div class="fold-body">
+      <p class="muted">Mobily se spojí jen přes domácí Wi-Fi, bez jakéhokoli serveru. Naskenuješ si navzájem QR kódy. Po výpadku Wi-Fi je potřeba spárovat znovu.</p>
+      <button class="btn wide" id="btnLocalWatch">Naskenovat kód z kamery</button>
+    </div>
+  </details>
+
   <button class="role" id="btnRoleCam">
     <span class="role-icon" aria-hidden="true">
       <svg viewBox="0 0 24 24" width="26" height="26"><path fill="currentColor" d="M4 7a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2.4l3.3-2.2A1 1 0 0 1 21 8v8a1 1 0 0 1-1.7.8L16 14.6V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>
@@ -88,6 +96,10 @@
           <button class="btn small quiet" id="btnNewCode">Nový kód</button>
         </div>
       </div>
+      <div class="pair-alt">
+        <p class="muted">Bez internetu, jen na domácí Wi-Fi:</p>
+        <button class="btn small" id="btnLocalPair">Spárovat bez internetu</button>
+      </div>
     </div>
   </details>
 
@@ -103,6 +115,8 @@
         <option value="high">Vysoká (≈ 0,9 GB/h)</option>
       </select>
       <button class="btn small" id="btnFlip">Přepnout přední/zadní kameru</button>
+      <label class="check"><input type="checkbox" id="chkDirect"> Jen přímé spojení</label>
+      <p class="muted check-note">Obraz nikdy nepůjde přes cizí server, ani zašifrovaný. Mimo domácí Wi-Fi se pak rodič někdy nespojí.</p>
       <p class="muted">Mobil dej na nabíječku a nech appku otevřenou. Displej zůstane zapnutý, v nočním režimu je černý.</p>
     </div>
   </details>
@@ -161,6 +175,48 @@
     </div>
   </div>
 </section>
+
+<!-- ============ PÁROVÁNÍ BEZ INTERNETU ============ -->
+<dialog id="lpCam" class="sheet">
+  <form method="dialog">
+    <div class="sheet-head">
+      <h2>Spárovat bez internetu</h2>
+      <button class="icon-btn" value="close" aria-label="Zavřít">✕</button>
+    </div>
+    <ol class="steps">
+      <li>Na mobilu rodiče otevři Nanny Cam → <b>Připojit bez internetu</b> a naskenuj tento kód.</li>
+    </ol>
+    <div class="lp-qr" id="lpCamQr"></div>
+    <ol class="steps" start="2">
+      <li>Mobil rodiče pak ukáže svůj kód. Podrž ho před kamerou tohoto mobilu.</li>
+    </ol>
+    <div class="lp-cam"><video id="lpCamVideo" playsinline autoplay muted></video></div>
+    <p class="lp-status" id="lpCamStatus"></p>
+  </form>
+</dialog>
+
+<dialog id="lpPar" class="sheet">
+  <form method="dialog">
+    <div class="sheet-head">
+      <h2>Připojit bez internetu</h2>
+      <button class="icon-btn" value="close" aria-label="Zavřít">✕</button>
+    </div>
+    <div id="lpParStep1">
+      <ol class="steps">
+        <li>Na mobilu u dítěte dej <b>Přidat rodiče → Spárovat bez internetu</b> a naskenuj kód, který se ukáže.</li>
+      </ol>
+      <div class="lp-cam big"><video id="lpParVideo" playsinline autoplay muted></video></div>
+      <p class="lp-status" id="lpParStatus"></p>
+    </div>
+    <div id="lpParStep2" class="hidden">
+      <ol class="steps" start="2">
+        <li>Podrž tento kód před kamerou mobilu u dítěte.</li>
+      </ol>
+      <div class="lp-qr" id="lpParQr"></div>
+      <p class="lp-status" id="lpParStatus2"></p>
+    </div>
+  </form>
+</dialog>
 
 <!-- ============ UPOZORNĚNÍ (rodič) ============ -->
 <dialog id="alarmSheet" class="sheet">

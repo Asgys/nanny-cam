@@ -149,7 +149,13 @@
 <section id="parent" class="screen viewer">
   <div class="stage" id="parVideoWrap">
     <video id="parVideo" playsinline autoplay></video>
-    <div class="audio-only hidden" id="audioOnly">Jen zvuk – obraz je vypnutý</div>
+    <div class="audio-only hidden" id="audioOnly">
+      <div>
+        <p>Obraz je vypnutý, zvuk běží</p>
+        <button class="btn primary" id="btnPeek"><span>Ukázat obraz na <span id="peekSec">30</span> s</span></button>
+      </div>
+    </div>
+    <span class="peek-left hidden" id="peekLeft"></span>
     <button class="btn primary tap-sound hidden" id="btnTapSound">Zapnout zvuk</button>
   </div>
 
@@ -183,7 +189,7 @@
         <button class="ctl" id="btnMute"><span class="ctl-i">🔊</span><span class="ctl-t">Zvuk</span></button>
         <button class="ctl" id="btnVideoToggle"><span class="ctl-i">🎧</span><span class="ctl-t">Jen zvuk</span></button>
         <button class="ctl" id="btnBright"><span class="ctl-i">☀︎</span><span class="ctl-t">Jas</span></button>
-        <button class="ctl" id="btnAlarmSettings"><span class="ctl-i">🔔</span><span class="ctl-t">Upozornění</span></button>
+        <button class="ctl" id="btnAlarmSettings"><span class="ctl-i">⚙︎</span><span class="ctl-t">Nastavení</span></button>
       </div>
       <div class="bright hidden" id="brightBox">
         <input type="range" id="rngBright" min="1" max="3" step="0.1" value="1" aria-label="Zesvětlení obrazu">
@@ -238,10 +244,11 @@
 <dialog id="alarmSheet" class="sheet">
   <form method="dialog">
     <div class="sheet-head">
-      <h2>Upozornění</h2>
+      <h2>Nastavení sledování</h2>
       <button class="icon-btn" value="close" aria-label="Zavřít">✕</button>
     </div>
 
+    <h3>Upozornění</h3>
     <label class="lbl" for="rngThr">Upozornit od hlasitosti <b id="thrVal"></b></label>
     <div class="sound light">
       <span class="sound-word" id="sheetSoundWord">Ticho</span>
@@ -265,6 +272,20 @@
     <label class="check"><input type="checkbox" id="chkVibrate"> Zavibrovat</label>
     <label class="check"><input type="checkbox" id="chkLoss"> Upozornit, když spojení vypadne na víc než 20 s</label>
     <label class="check"><input type="checkbox" id="chkWake"> Nechat displej rozsvícený</label>
+
+    <h3>Šetření dat</h3>
+    <label class="check"><input type="checkbox" id="chkOnDemand"> Obraz jen na vyžádání</label>
+    <p class="muted check-note">Pořád běží jen zvuk a upozornění (≈ 15 MB/h). Obraz zapneš ťuknutím, po chvíli se sám vypne.</p>
+    <div id="peekOpts">
+      <label class="lbl" for="selPeek">Obraz ukázat na</label>
+      <select id="selPeek" class="field">
+        <option value="15">15 sekund</option>
+        <option value="30">30 sekund</option>
+        <option value="60">1 minutu</option>
+        <option value="180">3 minuty</option>
+      </select>
+      <label class="check"><input type="checkbox" id="chkPeekAlarm"> Při hluku obraz ukázat automaticky</label>
+    </div>
     <div class="row wrap">
       <button type="button" class="btn small" id="btnTestAlarm">Vyzkoušet upozornění</button>
       <button type="button" class="btn small quiet" id="btnNotif">Povolit notifikace</button>

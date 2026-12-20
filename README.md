@@ -13,6 +13,7 @@ Chůvička ze dvou (nebo více) mobilů. Jeden mobil u dítěte vysílá obraz a
 - upozornění na hluk/pláč: nastavitelný práh a délka, pípnutí, vibrace (Android), notifikace
 - upozornění na ztrátu spojení (po 20 s)
 - režim *Jen zvuk* pro daného rodiče: kamera mu přestane posílat obraz a šetří data
+- *Obraz jen na vyžádání*: běží jen zvuk (≈ 15 MB/h), obraz se ťuknutím zapne na 15 s – 3 min a pak se sám vypne. Při hluku se může ukázat automaticky.
 - zesvětlení obrazu v noci, přepnutí přední/zadní kamery, volba kvality
 - automatické obnovení spojení po výpadku Wi-Fi/dat nebo restartu kamery
 

@@ -2,7 +2,7 @@
 /* Nanny Cam – PWA chůvička přes WebRTC (PeerJS).
    Mobil u dítěte = "kamera" (vysílá), mobil u rodiče = "rodič" (přijímá). */
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const PEER_PREFIX = 'nannycam-v1-';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // bez 0/O/1/I
 const LEVEL_INTERVAL_MS = 200;
@@ -785,7 +785,7 @@ const Par = {
   stopped: true, peer: null, conn: null, call: null, code: null,
   state: 'idle', everLive: false, lostSince: 0, lastData: 0, lastAlarm: 0, lastLossAlarm: 0,
   samples: [], tick: null, retryT: null, videoOn: true, camName: '',
-  cfg: Object.assign({ thr: 55, dur: 1, sound: true, vibrate: true, loss: true, wake: true }, LS.get('alarm', {})),
+  cfg: Object.assign({ thr: 55, dur: 1, sound: true, vibrate: true, loss: true, wake: true, onDemand: false, peekSec: 30, peekOnAlarm: true }, LS.get('alarm', {})),
 
   start(code) {
     this.local = false;
@@ -829,7 +829,8 @@ const Par = {
     this.reconnects = 0; this.events = [];
     this.everLive = false; this.lostSince = now(); this.samples = []; this.lastAlarm = 0; this.lastLossAlarm = 0;
     this.startedAt = now();
-    this.videoOn = LS.get('videoOn', true);
+    this.peekUntil = 0;
+    this.videoOn = this.cfg.onDemand ? false : LS.get('videoOn', true);
     show('parent');
     this.loadUi();
     // odemknutí přehrávání zvuku na iOS – musí proběhnout v rámci ťuknutí
@@ -972,12 +973,19 @@ const Par = {
     const minCount = Math.max(2, Math.floor((win / LEVEL_INTERVAL_MS) * 0.6));
     if (recent.length < minCount) return;
     const loud = recent.filter((s) => s.v >= this.cfg.thr).length / recent.length;
-    if (loud >= 0.7 && t - this.lastAlarm > 20000) this.alarm('🔊 Hluk u dítěte', 'noise');
+    if (loud >= 0.7 && t - this.lastAlarm > 20000) {
+      this.alarm('🔊 Hluk u dítěte', 'noise');
+      if (this.cfg.onDemand && this.cfg.peekOnAlarm) this.peek(true);
+    }
   },
 
   watchdog() {
     if (this.stopped) return;
     const t = now();
+    if (this.peekUntil) {
+      if (t >= this.peekUntil) this.endPeek();
+      else this.applyVideoUi();
+    }
     if (this.state === 'live' && t - this.lastData > 8000) {
       this.setState('reconnecting');
       this.retry(0);
@@ -1038,15 +1046,38 @@ const Par = {
     }
   },
 
-  toggleVideo() {
-    this.videoOn = !this.videoOn;
-    LS.set('videoOn', this.videoOn);
+  setVideo(on) {
+    this.videoOn = !!on;
     this.applyVideoUi();
     try { this.conn?.open && this.conn.send({ t: 'video', on: this.videoOn }); } catch {}
   },
+  toggleVideo() {
+    if (this.cfg.onDemand) { this.peekUntil ? this.endPeek() : this.peek(); return; }
+    this.setVideo(!this.videoOn);
+    LS.set('videoOn', this.videoOn);
+  },
+  // obraz na vyžádání: zapnout na pár sekund, pak zase jen zvuk
+  peek(extend) {
+    const until = now() + this.cfg.peekSec * 1000;
+    if (extend && this.peekUntil > until) return;
+    this.peekUntil = until;
+    if (!this.videoOn) { this.setVideo(true); this.log('Obraz zapnut na ' + this.cfg.peekSec + ' s'); }
+    else this.applyVideoUi();
+    showHud();
+  },
+  endPeek() {
+    this.peekUntil = 0;
+    if (this.cfg.onDemand) this.setVideo(false);
+    else this.applyVideoUi();
+  },
   applyVideoUi() {
+    const left = this.peekUntil ? Math.max(0, Math.ceil((this.peekUntil - now()) / 1000)) : 0;
     $('#audioOnly').classList.toggle('hidden', this.videoOn);
-    setCtl('#btnVideoToggle', this.videoOn ? '🎧' : '📺', this.videoOn ? 'Jen zvuk' : 'Obraz', !this.videoOn);
+    $('#peekSec').textContent = this.cfg.peekSec;
+    $('#peekLeft').classList.toggle('hidden', !left);
+    $('#peekLeft').textContent = left ? 'Obraz ještě ' + left + ' s' : '';
+    if (this.cfg.onDemand) setCtl('#btnVideoToggle', left ? '⏹' : '👁', left ? 'Skrýt obraz' : 'Ukázat obraz', !!left);
+    else setCtl('#btnVideoToggle', this.videoOn ? '🎧' : '📺', this.videoOn ? 'Jen zvuk' : 'Obraz', !this.videoOn);
   },
   updateMuteBtn() {
     const m = $('#parVideo').muted;
@@ -1062,6 +1093,10 @@ const Par = {
     $('#chkVibrate').checked = c.vibrate;
     $('#chkLoss').checked = c.loss;
     $('#chkWake').checked = c.wake;
+    $('#chkOnDemand').checked = c.onDemand;
+    $('#selPeek').value = String(c.peekSec);
+    $('#chkPeekAlarm').checked = c.peekOnAlarm;
+    $('#peekOpts').classList.toggle('hidden', !c.onDemand);
     const b = LS.get('bright', 1);
     $('#rngBright').value = b;
     applyBright(b);
@@ -1427,6 +1462,15 @@ $('#selDur').onchange = (e) => { Par.cfg.dur = +e.target.value; Par.saveCfg(); }
 $('#chkSound').onchange = (e) => { Par.cfg.sound = e.target.checked; Par.saveCfg(); };
 $('#chkVibrate').onchange = (e) => { Par.cfg.vibrate = e.target.checked; Par.saveCfg(); };
 $('#chkLoss').onchange = (e) => { Par.cfg.loss = e.target.checked; Par.saveCfg(); };
+$('#chkOnDemand').onchange = (e) => {
+  Par.cfg.onDemand = e.target.checked; Par.saveCfg();
+  $('#peekOpts').classList.toggle('hidden', !Par.cfg.onDemand);
+  Par.peekUntil = 0;
+  Par.setVideo(Par.cfg.onDemand ? false : LS.get('videoOn', true));
+};
+$('#selPeek').onchange = (e) => { Par.cfg.peekSec = +e.target.value; Par.saveCfg(); Par.applyVideoUi(); };
+$('#chkPeekAlarm').onchange = (e) => { Par.cfg.peekOnAlarm = e.target.checked; Par.saveCfg(); };
+$('#btnPeek').onclick = () => Par.peek();
 $('#chkWake').onchange = (e) => { Par.cfg.wake = e.target.checked; Par.saveCfg(); e.target.checked ? Wake.on() : Wake.off(); };
 $('#btnAlarmOk').onclick = () => { $('#alarmBanner').classList.add('hidden'); document.body.classList.remove('flash'); };
 $('#btnTestAlarm').onclick = () => { getAudioCtx(); $('#alarmSheet').close(); Par.alarm('🔔 Zkušební upozornění', 'test'); };

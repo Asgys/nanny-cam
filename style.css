@@ -89,11 +89,12 @@ details .btn.small { margin: 6px 6px 0 0; }
 .qr svg { width: 132px; height: 132px; }
 .code { font-family: ui-monospace, Menlo, monospace; font-size: clamp(15px, 4.6vw, 21px); font-weight: 700; letter-spacing: .5px; margin-bottom: 8px; white-space: nowrap; }
 
-.night { position: fixed; inset: 0; background: #000; z-index: 50; display: grid; place-items: center; }
-.night-info { text-align: center; color: #555; opacity: 0; transition: opacity .4s; }
-.night-info.show { opacity: 1; }
-.night-info p { color: #777; }
-.night-info small { display: block; margin-top: 14px; color: #333; }
+.night { position: fixed; inset: 0; background: #000; z-index: 50; display: grid; place-items: center; cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.night-info { text-align: center; opacity: 0; transition: opacity .3s; pointer-events: none; }
+.night-info.show { opacity: 1; pointer-events: auto; }
+.night-info p { color: #c8cfdc; font-size: 18px; margin: 0 0 18px; }
+.night-info .btn { font-size: 17px; padding: 14px 22px; }
+.night-info small { display: block; margin-top: 18px; color: #6b7487; }
 
 .alarm { position: absolute; left: 8px; right: 8px; bottom: 8px; background: rgba(220, 38, 38, .92); border-radius: 12px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; }
 .alarm b { flex: 1; }

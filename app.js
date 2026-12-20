@@ -2,7 +2,7 @@
 /* Nanny Cam – PWA chůvička přes WebRTC (PeerJS).
    Mobil u dítěte = "kamera" (vysílá), mobil u rodiče = "rodič" (přijímá). */
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.0.1';
 const PEER_PREFIX = 'nannycam-v1-';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // bez 0/O/1/I
 const LEVEL_INTERVAL_MS = 200;
@@ -368,7 +368,7 @@ const Cam = {
     const info = $('#nightInfo');
     info.classList.add('show');
     clearTimeout(this.nightT);
-    this.nightT = setTimeout(() => info.classList.remove('show'), 4000);
+    this.nightT = setTimeout(() => info.classList.remove('show'), 6000);
   },
   nightOff() { $('#night').classList.add('hidden'); },
 
@@ -756,8 +756,9 @@ $('#btnSettings').onclick = openSettings;
 $('#btnFlip').onclick = () => Cam.flip();
 $('#selQuality').onchange = (e) => Cam.setQuality(e.target.value);
 $('#btnNight').onclick = () => Cam.nightOn();
-$('#night').onclick = (e) => { if (e.target.id !== 'btnNightOff') Cam.nightPeek(); };
-$('#btnNightOff').onclick = (e) => { e.stopPropagation(); Cam.nightOff(); };
+// iOS Safari neposílá click na obyčejný div → pointerdown
+$('#night').addEventListener('pointerdown', (e) => { if (e.target.id !== 'btnNightOff') Cam.nightPeek(); });
+$('#btnNightOff').addEventListener('click', (e) => { e.stopPropagation(); Cam.nightOff(); });
 $('#btnShare').onclick = () => Cam.share();
 $('#btnNewCode').onclick = () => Cam.newCode();
 $('#camName').addEventListener('change', (e) => {

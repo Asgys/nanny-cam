@@ -2,7 +2,7 @@
 /* Nanny Cam – PWA chůvička přes WebRTC (PeerJS).
    Mobil u dítěte = "kamera" (vysílá), mobil u rodiče = "rodič" (přijímá). */
 
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.3.0';
 const PEER_PREFIX = 'nannycam-v1-';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // bez 0/O/1/I
 const LEVEL_INTERVAL_MS = 200;
@@ -68,11 +68,27 @@ function setPill(el, text, kind) {
   el.textContent = text;
   el.dataset.kind = kind || '';
 }
+let currentScreen = 'home';
 function show(id) {
+  currentScreen = id;
   document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
-  document.querySelector('meta[name=theme-color]').content = id === 'parent' ? '#121820' : '#EEF2F6';
+  paintThemeColor();
   window.scrollTo(0, 0);
 }
+/* ---------- vzhled: dark (výchozí) / night / light / system ---------- */
+const darkMq = window.matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(pref) {
+  const t = pref === 'system' ? (darkMq.matches ? 'dark' : 'light') : pref;
+  document.documentElement.dataset.theme = t;
+  paintThemeColor();
+}
+function paintThemeColor() {
+  const css = getComputedStyle(document.documentElement);
+  const c = (currentScreen === 'parent' ? css.getPropertyValue('--dusk') : css.getPropertyValue('--mist')).trim();
+  const m = document.querySelector('meta[name=theme-color]');
+  if (m && c) m.content = c;
+}
+darkMq.addEventListener?.('change', () => { if (LS.get('theme', 'dark') === 'system') applyTheme('system'); });
 // stav hluku slovem: Ticho / Zvuky / Hluk
 function soundState(v, thr) {
   if (v >= thr) return ['loud', 'Hluk'];
@@ -1109,6 +1125,8 @@ function handleHash() {
 
 /* ---------- nastavení ---------- */
 function openSettings() {
+  const th = LS.get('theme', 'dark');
+  document.querySelectorAll('input[name=theme]').forEach((r) => { r.checked = r.value === th; });
   const c = LS.get('turn', {}) || {};
   $('#turnUrls').value = c.urls || '';
   $('#turnUser').value = c.user || '';
@@ -1294,7 +1312,13 @@ window.addEventListener('online', () => {
   if (!Par.stopped) Par.retry(500);
 });
 
+document.querySelectorAll('input[name=theme]').forEach((r) => r.addEventListener('change', () => {
+  LS.set('theme', r.value);
+  applyTheme(r.value);
+}));
+
 /* ---------- start ---------- */
+applyTheme(LS.get('theme', 'dark'));
 renderSaved();
 handleHash();
 window.addEventListener('hashchange', handleHash);

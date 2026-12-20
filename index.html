@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Nanny Cam</title>
-<meta name="theme-color" content="#EEF2F6">
+<meta name="theme-color" content="#121820">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -14,6 +14,15 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="preload" href="fonts/nunito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script>
+  // vzhled nastavit hned, ať obrazovka neblikne
+  (function () {
+    var t = 'dark';
+    try { t = JSON.parse(localStorage.getItem('nc.theme')) || 'dark'; } catch (e) {}
+    if (t === 'system') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    document.documentElement.dataset.theme = t;
+  })();
+</script>
 </head>
 <body>
 
@@ -21,7 +30,7 @@
 <section id="home" class="screen active">
   <header class="bar">
     <h1 class="brand"><img src="icons/icon-192.png" alt="" width="32" height="32"> Nanny Cam</h1>
-    <button class="icon-btn" id="btnSettings" aria-label="Nastavení připojení">⚙︎</button>
+    <button class="icon-btn" id="btnSettings" aria-label="Nastavení">⚙︎</button>
   </header>
 
   <div id="hashInvite" class="invite hidden">
@@ -265,9 +274,19 @@
 <dialog id="settings" class="sheet">
   <form method="dialog">
     <div class="sheet-head">
-      <h2>Nastavení připojení</h2>
+      <h2>Nastavení</h2>
       <button class="icon-btn" value="cancel" aria-label="Zavřít">✕</button>
     </div>
+    <h3>Vzhled</h3>
+    <div class="themes" role="radiogroup" aria-label="Barevná sada">
+      <label class="theme-opt"><input type="radio" name="theme" value="dark"><span><i class="swatch sw-dark"></i>Tmavá</span></label>
+      <label class="theme-opt"><input type="radio" name="theme" value="night"><span><i class="swatch sw-night"></i>Noční tlumená</span></label>
+      <label class="theme-opt"><input type="radio" name="theme" value="light"><span><i class="swatch sw-light"></i>Světlá</span></label>
+      <label class="theme-opt"><input type="radio" name="theme" value="system"><span><i class="swatch sw-system"></i>Podle systému</span></label>
+    </div>
+    <p class="muted">Noční tlumená je černá s jantarovými tóny – v zatemněném pokoji neoslní.</p>
+
+    <h3>Připojení</h3>
     <p class="muted">Když jsou mobily na různých sítích (třeba rodič na mobilních datech), jde spojení přes TURN server. Standardně se používá bezplatný server PeerJS. Kdyby spojení zvenku zlobilo, zadej vlastní – na obou mobilech stejně.</p>
     <label class="lbl" for="turnUrls">TURN adresa (víc oddělit čárkou)</label>
     <input id="turnUrls" class="field" placeholder="turn:global.relay.metered.ca:443?transport=tcp">

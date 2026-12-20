@@ -2,7 +2,7 @@
 /* Nanny Cam – PWA chůvička přes WebRTC (PeerJS).
    Mobil u dítěte = "kamera" (vysílá), mobil u rodiče = "rodič" (přijímá). */
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 const PEER_PREFIX = 'nannycam-v1-';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // bez 0/O/1/I
 const LEVEL_INTERVAL_MS = 200;
@@ -326,13 +326,16 @@ const Cam = {
   stopped: true, stream: null, peer: null, parents: new Map(), code: null,
   meter: null, lvlTimer: null, retryT: null, nightT: null,
   facing: LS.get('facing', 'environment'),
+  deviceId: LS.get('camDevice', null),
   quality: LS.get('quality', 'mid'),
   direct: LS.get('camDirect', false),
 
   constraints() {
     const q = { low: [640, 360, 15], mid: [1280, 720, 24], high: [1920, 1080, 30] }[this.quality] || [1280, 720, 24];
     return {
-      video: { facingMode: this.facing, width: { ideal: q[0] }, height: { ideal: q[1] }, frameRate: { ideal: q[2], max: q[2] } },
+      video: Object.assign(
+        this.deviceId ? { deviceId: { exact: this.deviceId } } : { facingMode: this.facing },
+        { width: { ideal: q[0] }, height: { ideal: q[1] }, frameRate: { ideal: q[2], max: q[2] } }),
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true }
     };
   },
@@ -364,14 +367,30 @@ const Cam = {
   },
 
   async getMedia() {
+    // Android často neotevře druhou kameru, dokud běží první → staré stopy nejdřív zastavit
     const old = this.stream;
-    const stream = await navigator.mediaDevices.getUserMedia(this.constraints());
+    if (old) old.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(this.constraints());
+    } catch (e) {
+      if (!this.deviceId) throw e;
+      // uložená kamera už neexistuje → zkusit podle směru
+      console.warn('device failed, fallback', e);
+      this.deviceId = null; LS.del('camDevice');
+      stream = await navigator.mediaDevices.getUserMedia(this.constraints());
+    }
     this.stream = stream;
-    if (old && old !== stream) old.getTracks().forEach((t) => t.stop());
+    const vt = stream.getVideoTracks()[0];
+    const st = vt?.getSettings?.() || {};
+    if (st.facingMode === 'user' || st.facingMode === 'environment') this.facing = st.facingMode;
+    else if (/front|user|přední/i.test(vt?.label || '')) this.facing = 'user';
+    else if (/back|rear|environment|zadní/i.test(vt?.label || '')) this.facing = 'environment';
     const v = $('#camPreview');
     v.srcObject = stream;
     v.play().catch(() => {});
     v.parentElement.classList.toggle('mirror', this.facing === 'user');
+    if ($('#lpCam').open) { $('#lpCamVideo').srcObject = stream; }
     this.meter?.close();
     this.meter = makeLevelMeter(stream);
     stream.getTracks().forEach((t) => {
@@ -616,10 +635,44 @@ const Cam = {
     } catch (e) { console.warn(e); $('#qr').textContent = ''; }
   },
 
+  // přepnutí na další kameru podle seznamu zařízení (spolehlivější než facingMode na Androidu)
   async flip() {
-    this.facing = this.facing === 'environment' ? 'user' : 'environment';
-    LS.set('facing', this.facing);
-    try { await this.getMedia(); } catch (e) { toast('Kameru se nepodařilo přepnout'); }
+    const btn = $('#btnFlip');
+    btn.disabled = true;
+    const prev = { id: this.deviceId, facing: this.facing };
+    try {
+      const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+      const curId = this.stream?.getVideoTracks()[0]?.getSettings?.().deviceId || this.deviceId;
+      const wantFacing = this.facing === 'user' ? 'environment' : 'user';
+      const isFront = (d) => /front|user|přední/i.test(d.label);
+      const isBack = (d) => /back|rear|environment|zadní/i.test(d.label);
+      let next = null;
+      if (cams.some((d) => d.label)) {
+        // první kamera opačného směru (u telefonů s víc zadními kamerami bere hlavní)
+        next = cams.find((d) => d.deviceId !== curId && (wantFacing === 'user' ? isFront(d) : isBack(d)));
+      }
+      if (!next && cams.length > 1) {
+        const i = cams.findIndex((d) => d.deviceId === curId);
+        next = cams[(i + 1) % cams.length];
+      }
+      if (next && next.deviceId) {
+        this.deviceId = next.deviceId;
+      } else {
+        this.deviceId = null; // bez seznamu kamer aspoň podle směru
+        this.facing = wantFacing;
+      }
+      await this.getMedia();
+      LS.set('camDevice', this.deviceId);
+      LS.set('facing', this.facing);
+      toast(this.facing === 'user' ? 'Přední kamera' : 'Zadní kamera', 1500);
+    } catch (e) {
+      console.warn('flip', e);
+      this.deviceId = prev.id; this.facing = prev.facing;
+      try { await this.getMedia(); } catch {}
+      toast('Kameru se nepodařilo přepnout');
+    } finally {
+      btn.disabled = false;
+    }
   },
   async setQuality(q) {
     this.quality = q;

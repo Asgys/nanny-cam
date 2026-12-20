@@ -124,6 +124,12 @@
         <option value="high">Vysoká (≈ 0,9 GB/h)</option>
       </select>
       <button class="btn small" id="btnFlip">Přepnout přední/zadní kameru</button>
+      <label class="lbl" for="selAudio">Zvuk</label>
+      <select id="selAudio" class="field">
+        <option value="std">Standardní (doporučeno)</option>
+        <option value="sens">Citlivý – bez potlačení šumu</option>
+      </select>
+      <p class="muted" id="camMicInfo"></p>
       <label class="check"><input type="checkbox" id="chkDirect"> Jen přímé spojení</label>
       <p class="muted check-note">Obraz nikdy nepůjde přes cizí server, ani zašifrovaný. Mimo domácí Wi-Fi se pak rodič někdy nespojí.</p>
       <p class="muted">Mobil dej na nabíječku a nech appku otevřenou. Displej zůstane zapnutý, v nočním režimu je černý.</p>
@@ -154,6 +160,7 @@
         <b id="parCamName">Kamera</b>
         <span class="status on-dark" id="parStatus" data-kind="warn">Připojuji…</span>
       </div>
+      <button class="icon-btn on-dark diag-btn" id="btnDiag" aria-label="Diagnostika spojení">ⓘ</button>
       <button class="icon-btn on-dark" id="btnFull" aria-label="Celá obrazovka">⤢</button>
     </div>
 
@@ -267,6 +274,19 @@
     <ol class="history" id="alarmHistory"></ol>
     <p class="muted hidden" id="historyEmpty">Zatím žádné.</p>
     <button type="button" class="btn small quiet hidden" id="btnClearHistory">Smazat historii</button>
+  </form>
+</dialog>
+
+<!-- ============ DIAGNOSTIKA ============ -->
+<dialog id="diagSheet" class="sheet">
+  <form method="dialog">
+    <div class="sheet-head">
+      <h2>Diagnostika spojení</h2>
+      <button class="icon-btn" value="close" aria-label="Zavřít">✕</button>
+    </div>
+    <dl class="diag" id="diagList"></dl>
+    <h3>Události</h3>
+    <ol class="history" id="diagLog"></ol>
   </form>
 </dialog>
 

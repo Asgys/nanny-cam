@@ -320,3 +320,12 @@ body.flash .stage { animation: flash .6s ease-in-out 4; }
 .sw-night { background: linear-gradient(135deg, #000 50%, #D59B78 50%); }
 .sw-system { background: linear-gradient(135deg, #EEF2F6 50%, #121820 50%); }
 .sheet h3:first-of-type { margin-top: 10px; }
+
+/* ---------- diagnostika ---------- */
+.diag { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; background: var(--paper); border-radius: var(--r-md); padding: 14px; margin: 8px 0 0; font-size: 15px; }
+.diag dt { color: var(--ink-soft); font-weight: 700; }
+.diag dd { margin: 0; font-weight: 700; }
+.diag dd.warn { color: var(--coral); }
+.diag-btn { font-size: 22px !important; }
+#diagLog li { font-size: 14px; }
+#diagLog time { min-width: 64px; }

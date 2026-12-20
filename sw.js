@@ -1,6 +1,6 @@
 // Service worker: appka jde nainstalovat a načte se i při slabém signálu.
 // Strategie network-first, aby se nové verze z GitHubu projevily hned.
-const CACHE = 'nannycam-v1.3.0';
+const CACHE = 'nannycam-v1.4.0';
 const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'config.js', 'vendor/peerjs.min.js', 'vendor/qrcode.js', 'vendor/jsQR.js',
   'manifest.webmanifest', 'fonts/nunito-latin-wght-normal.woff2', 'fonts/nunito-latin-ext-wght-normal.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

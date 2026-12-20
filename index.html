@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nanny Cam</title>
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Nanny Cam">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ============ HOME ============ -->
+<section id="home" class="screen active">
+  <header class="top">
+    <h1>🌙 Nanny Cam</h1>
+    <button class="icon-btn" id="btnSettings" aria-label="Nastavení">⚙️</button>
+  </header>
+
+  <div id="hashInvite" class="card invite hidden">
+    <p>Pozvánka ke kameře</p>
+    <strong id="hashCode"></strong>
+    <button class="btn primary big" id="btnHashWatch">👀 Připojit a sledovat</button>
+  </div>
+
+  <button class="role-btn cam" id="btnRoleCam">
+    <span class="emoji">📹</span>
+    <span><b>Tento mobil je u dítěte</b><small>Bude vysílat obraz a zvuk</small></span>
+  </button>
+
+  <div class="card">
+    <h2>👀 Tento mobil je u rodiče</h2>
+    <div id="savedList" class="saved"></div>
+    <label class="lbl" for="codeInput">Kód kamery</label>
+    <div class="row">
+      <input id="codeInput" class="code-input" placeholder="XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16">
+      <button class="btn primary" id="btnWatch">Připojit</button>
+    </div>
+    <p class="hint">Kód najdeš na mobilu u dítěte. Nebo naskenuj jeho QR kód fotoaparátem.</p>
+  </div>
+
+  <button class="btn ghost hidden" id="btnInstall">📲 Nainstalovat jako aplikaci</button>
+  <p class="hint center" id="iosInstallHint"></p>
+</section>
+
+<!-- ============ CAMERA ============ -->
+<section id="camera" class="screen">
+  <header class="top">
+    <h1>📹 Kamera</h1>
+    <span class="pill" id="camStatus">…</span>
+  </header>
+
+  <div class="video-wrap small">
+    <video id="camPreview" playsinline autoplay muted></video>
+    <div class="badge" id="camViewers">👀 0</div>
+  </div>
+
+  <div class="meter"><div class="meter-fill" id="camMeter"></div></div>
+
+  <div class="row wrap">
+    <button class="btn" id="btnFlip">🔄 Přepnout kameru</button>
+    <select id="selQuality" class="btn">
+      <option value="low">Kvalita: nízká (šetří data)</option>
+      <option value="mid">Kvalita: střední</option>
+      <option value="high">Kvalita: vysoká</option>
+    </select>
+    <button class="btn primary" id="btnNight">🌙 Noční režim</button>
+  </div>
+
+  <div class="card pair">
+    <div id="qr" class="qr"></div>
+    <div>
+      <p class="lbl">Kód pro rodiče</p>
+      <div class="code" id="camCode"></div>
+      <div class="row wrap">
+        <button class="btn small" id="btnShare">📤 Poslat odkaz</button>
+        <button class="btn small" id="btnNewCode">♻️ Nový kód</button>
+      </div>
+    </div>
+  </div>
+
+  <label class="lbl" for="camName">Název kamery</label>
+  <input id="camName" class="text-input" maxlength="30" placeholder="Dětský pokoj">
+
+  <p class="hint">Tip: mobil dej na nabíječku. Displej musí zůstat zapnutý – appka ho drží rozsvícený, v nočním režimu je černý. Na iPhonu zapni Nastavení → Displej a jas → Automatický zámek → Nikdy.</p>
+
+  <button class="btn danger" id="btnCamStop">⏹ Ukončit vysílání</button>
+
+  <div id="night" class="night hidden">
+    <div class="night-info" id="nightInfo">
+      <p id="nightStatus">Vysílám</p>
+      <button class="btn" id="btnNightOff">☀️ Ukončit noční režim</button>
+      <small>Ťukni kamkoli pro zobrazení stavu</small>
+    </div>
+  </div>
+</section>
+
+<!-- ============ PARENT ============ -->
+<section id="parent" class="screen">
+  <div class="video-wrap big" id="parVideoWrap">
+    <video id="parVideo" playsinline autoplay></video>
+    <div class="audio-only hidden" id="audioOnly">🎧 Jen zvuk</div>
+    <div class="overlay-top">
+      <span class="pill" id="parStatus">Připojuji…</span>
+      <span class="cam-name" id="parCamName"></span>
+    </div>
+    <button class="btn primary tap-sound hidden" id="btnTapSound">🔊 Ťukni pro zapnutí zvuku</button>
+    <div class="alarm hidden" id="alarmBanner">
+      <b id="alarmText">Hluk u dítěte</b>
+      <small id="alarmTime"></small>
+      <button class="btn small" id="btnAlarmOk">OK</button>
+    </div>
+  </div>
+
+  <div class="meter with-thr"><div class="meter-fill" id="parMeter"></div><div class="thr" id="parThr"></div></div>
+
+  <div class="controls">
+    <button class="btn" id="btnMute">🔊 Zvuk</button>
+    <button class="btn" id="btnVideoToggle">🎧 Jen zvuk</button>
+    <button class="btn" id="btnFull">⛶</button>
+    <button class="btn danger" id="btnParStop">Odpojit</button>
+  </div>
+
+  <label class="lbl">☀️ Zesvětlení obrazu (noc)</label>
+  <input type="range" id="rngBright" min="1" max="3" step="0.1" value="1">
+
+  <details class="card" id="alarmSettings">
+    <summary>🔔 Upozornění</summary>
+    <label class="lbl">Citlivost na hluk – práh <span id="thrVal"></span></label>
+    <input type="range" id="rngThr" min="10" max="95" step="1">
+    <p class="hint">Čára na ukazateli výše je práh. Nastav ho kousek nad běžný šum v pokoji.</p>
+    <label class="lbl" for="selDur">Jak dlouho musí hluk trvat</label>
+    <select id="selDur" class="btn">
+      <option value="0.6">0,5 s (velmi citlivé)</option>
+      <option value="1">1 s</option>
+      <option value="2">2 s</option>
+      <option value="4">4 s (jen delší pláč)</option>
+    </select>
+    <label class="check"><input type="checkbox" id="chkSound"> Pípnout</label>
+    <label class="check"><input type="checkbox" id="chkVibrate"> Zavibrovat (Android)</label>
+    <label class="check"><input type="checkbox" id="chkLoss"> Upozornit na ztrátu spojení (po 20 s)</label>
+    <label class="check"><input type="checkbox" id="chkWake"> Nechat displej rozsvícený</label>
+    <button class="btn small" id="btnNotif">Povolit notifikace</button>
+    <button class="btn small" id="btnTestAlarm">Vyzkoušet upozornění</button>
+  </details>
+</section>
+
+<!-- ============ SETTINGS ============ -->
+<dialog id="settings">
+  <form method="dialog">
+    <h2>⚙️ Nastavení</h2>
+    <p class="hint">Spojení přes mobilní data jde přes TURN server. Ve výchozím stavu se používá bezplatný TURN od PeerJS. Pokud bude spojení zvenku nespolehlivé, zadej vlastní (např. Metered.ca nebo Cloudflare). Nastavení musí být stejné na obou mobilech.</p>
+    <label class="lbl" for="turnUrls">TURN URL (víc oddělit čárkou)</label>
+    <input id="turnUrls" class="text-input" placeholder="turn:global.relay.metered.ca:443?transport=tcp">
+    <label class="lbl" for="turnUser">Uživatel</label>
+    <input id="turnUser" class="text-input" autocomplete="off">
+    <label class="lbl" for="turnPass">Heslo</label>
+    <input id="turnPass" class="text-input" autocomplete="off">
+    <div class="row wrap">
+      <button class="btn primary" value="save" id="btnSaveSettings">Uložit</button>
+      <button class="btn" value="reset" id="btnResetSettings">Výchozí</button>
+      <button class="btn ghost" value="cancel">Zavřít</button>
+    </div>
+    <p class="hint">Verze <span id="appVersion"></span></p>
+  </form>
+</dialog>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="config.js"></script>
+<script src="vendor/peerjs.min.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
